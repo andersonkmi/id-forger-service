@@ -22,7 +22,6 @@ A series is a PostgreSQL sequence named `idfs_<name>` plus a prefix, registered 
 * `SequenceAdminController` validates requests (Jakarta Bean Validation) and maps service exceptions to HTTP status codes.
 * `SequenceAdminService` resolves series names through the live `series_details` mapping and translates repository exceptions.
 * `SequenceAdminRepository` wraps the `SequenceAdminMapper` MyBatis mapper. Creating a series (`CREATE SEQUENCE` + insert into `series_details` + read-back) and deleting one (`DROP SEQUENCE` + delete from `series_details`) each run in a single transaction, so a failure leaves nothing half-done.
-* Every endpoint is protected by a Resilience4j **semaphore bulkhead** named `admin` (8 concurrent calls, no waiting). Excess calls fail fast with `503 Service Unavailable` and a `Retry-After: 1` header, so bursts of admin traffic cannot exhaust database connections shared with the ID generation service.
 
 ### Source layout
 
@@ -91,13 +90,11 @@ docker run -d --name id-forger-admin -p 27111:27111 \
 
 The `local` profile (`application-local.properties`) defaults `DB_USER`/`DB_PASSWORD` to `idgen`/`idgen` and includes error messages in responses. Never activate it in production. Outside it, the service refuses to start without database credentials.
 
-| Property                                                   | Default | Description                                   |
-| ---------------------------------------------------------- | ------- | --------------------------------------------- |
-| `resilience4j.bulkhead.instances.admin.max-concurrent-calls` | `8`     | Concurrent admin calls before `503`         |
-| `resilience4j.bulkhead.instances.admin.max-wait-duration`    | `0`     | How long an excess call waits for a slot    |
-| `spring.datasource.hikari.maximum-pool-size`                 | `10`    | Database connections (sized for the bulkhead) |
+| Property                                     | Default | Description          |
+| -------------------------------------------- | ------- | -------------------- |
+| `spring.datasource.hikari.maximum-pool-size` | `10`    | Database connections |
 
-Spring Boot properties can also be set as environment variables, e.g. `RESILIENCE4J_BULKHEAD_INSTANCES_ADMIN_MAXCONCURRENTCALLS=4`.
+Spring Boot properties can also be set as environment variables, e.g. `SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE=5`.
 
 ### Logging
 
@@ -232,7 +229,6 @@ curl http://localhost:27111/actuator/health
 | `404 Not Found`               | Unknown series                                                       |
 | `409 Conflict`                | Creating a series that already exists                                |
 | `415 Unsupported Media Type`  | Missing or non-JSON `Content-Type` on POST/PATCH                     |
-| `503 Service Unavailable`     | Bulkhead full; retry after the `Retry-After` hint                    |
 
 > Error messages are only included in the response body when the `local` profile is active.
 
@@ -246,11 +242,11 @@ curl http://localhost:27111/actuator/health
 | Integration tests    | `src/integrationTest/java` (tag `integration`) | `./gradlew :id-forger-admin:integrationTest` | Docker                     |
 | Load test            | `src/integrationTest/java` (tag `load`)        | `./gradlew :id-forger-admin:loadTest --rerun` | A running service          |
 
-**Unit tests** cover the controller (MockMvc with the real API versioning strategy, validation, status mapping, bulkhead `503` handling, log levels), the service, and the repository's transactions and SQLState-based exception translation.
+**Unit tests** cover the controller (MockMvc with the real API versioning strategy, validation, status mapping, log levels), the service, and the repository's transactions and SQLState-based exception translation.
 
 **Integration tests** (`SeriesAdminIntegrationTest`) boot the service on a random port against a `postgres:17.5` Testcontainer seeded with `docker/pgsql/init.sql`. They cover create (including defaults, validation, `409` and `415`), details, current value, reset (including out-of-range), delete and re-create, API versioning and the health endpoint. ID generation is not part of this service, so tests that need to consume IDs advance the sequence in the database with the same statement the API uses. They also check that `/ids` is *not* exposed here.
 
-**Load test** (`SeriesAdminLoadTest`) sends concurrent requests (50 threads) to the read-only `GET /series/default/details` endpoint on a running instance, so it never changes series data. Every call must either succeed (`200`) or be rejected by the bulkhead (`503` with `Retry-After`); any other outcome (timeouts, other errors) fails the test. The `=== Results ===` block shows how many calls the bulkhead rejected.
+**Load test** (`SeriesAdminLoadTest`) sends concurrent requests (50 threads) to the read-only `GET /series/default/details` endpoint on a running instance, so it never changes series data. Every call must succeed (`200`); any other outcome (timeouts, errors) fails the test. The `=== Results ===` block shows status code counts and response times.
 
 ```bash
 docker compose -f docker/docker-compose.yml up -d --build

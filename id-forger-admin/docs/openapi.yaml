@@ -13,10 +13,6 @@ info:
     value makes the API issue IDs that were already handed out. Keep this service on a
     private network.
 
-    All series endpoints are protected by a Resilience4j semaphore bulkhead
-    (8 concurrent calls, no waiting); excess calls fail fast with
-    `503 Service Unavailable`.
-
     The API version is part of the path (`/idgenerator/v1/...`). Requesting an
     unsupported version (e.g. `/idgenerator/v2/...`) returns `400 Bad Request`.
 
@@ -112,8 +108,6 @@ paths:
                 path: /idgenerator/v1/series
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
-        '503':
-          $ref: '#/components/responses/AdminSaturated'
 
   /series/{seriesName}:
     patch:
@@ -153,8 +147,6 @@ paths:
           $ref: '#/components/responses/SeriesNotFound'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
-        '503':
-          $ref: '#/components/responses/AdminSaturated'
 
     delete:
       tags: [Series administration]
@@ -176,8 +168,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        '503':
-          $ref: '#/components/responses/AdminSaturated'
 
   /series/{seriesName}/currentValue:
     get:
@@ -204,8 +194,6 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/SeriesNotFound'
-        '503':
-          $ref: '#/components/responses/AdminSaturated'
 
   /series/{seriesName}/details:
     get:
@@ -240,8 +228,6 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/SeriesNotFound'
-        '503':
-          $ref: '#/components/responses/AdminSaturated'
 
   /actuator/health:
     servers:
@@ -433,16 +419,3 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
-    AdminSaturated:
-      description: Admin endpoints are saturated (bulkhead full). Retry after the `Retry-After` delay.
-      headers:
-        Retry-After:
-          description: Seconds to wait before retrying.
-          schema:
-            type: integer
-            example: 1
-      content:
-        text/plain:
-          schema:
-            type: string
-          example: Admin endpoints are temporarily saturated, please retry shortly

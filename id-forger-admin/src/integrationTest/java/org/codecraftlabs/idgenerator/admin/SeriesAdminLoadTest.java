@@ -27,10 +27,8 @@ import java.util.concurrent.Future;
  * ID Forger Admin service ({@code ./gradlew :id-forger-admin:loadTest}).
  *
  * <p>Only the read-only details endpoint is exercised, so the test never changes series
- * data. The admin endpoints are protected by a bulkhead that fast-fails excess calls with
- * {@code 503} and a {@code Retry-After} header. Under concurrency, every call must either
- * succeed or be rejected that way; anything else (timeouts, 5xx errors, missing headers)
- * fails the test.</p>
+ * data. Under concurrency, every call must succeed; anything else (timeouts, non-200
+ * responses) fails the test.</p>
  */
 @Tag("load")
 public class SeriesAdminLoadTest {
@@ -80,7 +78,6 @@ public class SeriesAdminLoadTest {
         System.out.println("Total calls: " + TOTAL_CALLS);
         System.out.println("Status codes: " + statusCounts);
         System.out.println("Succeeded (200): " + statusCounts.getOrDefault(200, 0));
-        System.out.println("Rejected by bulkhead (503): " + statusCounts.getOrDefault(503, 0));
         System.out.println("Unexpected: " + unexpected.size());
         System.out.println("Total duration: " + totalDuration + "ms");
         System.out.println("Average response time: " + String.format("%.2f", avgResponseTime) + "ms");
@@ -89,8 +86,8 @@ public class SeriesAdminLoadTest {
                 String.format("%.2f", (TOTAL_CALLS * 1000.0) / totalDuration));
         unexpected.stream().limit(20).forEach(System.out::println);
 
-        Assertions.assertThat(unexpected).as("calls that were neither served nor rejected by the bulkhead").isEmpty();
-        Assertions.assertThat(statusCounts.getOrDefault(200, 0)).as("successful calls").isPositive();
+        Assertions.assertThat(unexpected).as("calls that did not succeed").isEmpty();
+        Assertions.assertThat(statusCounts.getOrDefault(200, 0)).as("successful calls").isEqualTo(TOTAL_CALLS);
     }
 
     @Nonnull
@@ -112,9 +109,7 @@ public class SeriesAdminLoadTest {
             if (status == 200) {
                 return new ApiCallResult(callId, true, responseTime, null, status, response.body());
             }
-            boolean bulkheadRejection = status == 503 && response.headers().firstValue("Retry-After").isPresent();
-            String error = bulkheadRejection ? null : "HTTP " + status + ": " + response.body();
-            return new ApiCallResult(callId, false, responseTime, error, status, response.body());
+            return new ApiCallResult(callId, false, responseTime, "HTTP " + status + ": " + response.body(), status, response.body());
         } catch (Exception e) {
             long responseTime = System.currentTimeMillis() - startTime;
             return new ApiCallResult(callId, false, responseTime, e.getMessage(), -1, null);

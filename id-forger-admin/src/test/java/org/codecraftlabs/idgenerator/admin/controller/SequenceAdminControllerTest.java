@@ -1,8 +1,5 @@
 package org.codecraftlabs.idgenerator.admin.controller;
 
-import io.github.resilience4j.bulkhead.BulkheadFullException;
-import io.github.resilience4j.bulkhead.BulkheadConfig;
-import io.github.resilience4j.bulkhead.Bulkhead;
 import org.codecraftlabs.idgenerator.common.web.ApiVersioningTestSupport;
 import org.codecraftlabs.idgenerator.common.web.IdResponse;
 import org.codecraftlabs.idgenerator.common.service.IdNotGeneratedException;
@@ -28,7 +25,6 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.Duration;
 import java.util.Map;
 
 import org.junit.jupiter.params.ParameterizedTest;
@@ -45,7 +41,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -569,20 +564,6 @@ public class SequenceAdminControllerTest {
     }
 
     @Test
-    public void should_return_503_when_admin_bulkhead_is_full() {
-        Bulkhead bulkhead = Bulkhead.of("admin",
-                BulkheadConfig.custom().maxConcurrentCalls(1).maxWaitDuration(java.time.Duration.ZERO).build());
-        bulkhead.tryAcquirePermission();
-
-        BulkheadFullException ex = BulkheadFullException.createBulkheadFullException(bulkhead);
-
-        var response = new SequenceAdminController(sequenceAdminService).handleBulkheadFull(ex);
-
-        org.assertj.core.api.Assertions.assertThat(response.getStatusCode().value()).isEqualTo(503);
-        org.assertj.core.api.Assertions.assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("1");
-    }
-
-    @Test
     public void should_return_400_when_last_value_update_fails() throws Exception {
         doThrow(new SequenceLastValueUpdateFailedException("nope", new RuntimeException()))
                 .when(sequenceAdminService).updateSequenceLastValue("default", 500L);
@@ -816,24 +797,6 @@ public class SequenceAdminControllerTest {
     }
 
     @Test
-    public void should_return_503_via_mvc_when_bulkhead_full_exception_is_raised() throws Exception {
-        when(sequenceAdminService.getCurrentValue("default")).thenThrow(fullBulkheadException());
-
-        mockMvc.perform(get("/idgenerator/v1/series/{seriesName}/currentValue", "default"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(header().string("Retry-After", "1"))
-                .andExpect(content().string("Admin endpoints are temporarily saturated, please retry shortly"));
-    }
-
-    @Test
-    public void should_return_saturation_message_in_bulkhead_full_body() {
-        ResponseEntity<String> response = new SequenceAdminController(sequenceAdminService)
-                .handleBulkheadFull(fullBulkheadException());
-
-        assertThat(response.getBody()).isEqualTo("Admin endpoints are temporarily saturated, please retry shortly");
-    }
-
-    @Test
     public void should_map_validation_errors_to_field_messages() throws Exception {
         BeanPropertyBindingResult bindingResult = new BeanPropertyBindingResult(new SeriesLastValue(0L), "seriesLastValue");
         bindingResult.addError(new FieldError("seriesLastValue", "newLastValue", "must be positive"));
@@ -870,13 +833,6 @@ public class SequenceAdminControllerTest {
                 .andExpect(status().isMethodNotAllowed());
 
         verifyNoInteractions(sequenceAdminService);
-    }
-
-    private static BulkheadFullException fullBulkheadException() {
-        Bulkhead bulkhead = Bulkhead.of("admin",
-                BulkheadConfig.custom().maxConcurrentCalls(1).maxWaitDuration(Duration.ZERO).build());
-        bulkhead.tryAcquirePermission();
-        return BulkheadFullException.createBulkheadFullException(bulkhead);
     }
 
     private static Series series(String name, String prefix, Long startingValue, Long incrementBy,
